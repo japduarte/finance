@@ -24,3 +24,4 @@ dialog { width:min(100% - 24px,520px); border:0; border-radius:18px; padding:0; 
 .transfers-warning { background:#edf2e9; color:#385144; }
 .sync-note { background:#edf2e9; color:#385144; } .patrimony-sync-note { background:#e8f2fa; color:#285f8d; }
 .app-shell:has(.settings-head) .settings-head .eyebrow { color:#5d6368; } .app-shell:has(.settings-head) .help { background:#eeeeee; color:#53585c; } .app-shell:has(.settings-head) .small-button { color:#53585c; background:#ededed; }
+.product-note-icon { display:inline; color:#215f97; font-size:.95em; margin-left:4px; } .product-note { margin:2px 0 16px; padding:11px 12px; border-radius:12px; background:#e8f2fa; color:#285f8d; font-size:.9rem; } .product-note p { margin-top:4px; white-space:pre-wrap; }

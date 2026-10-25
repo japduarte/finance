@@ -6,6 +6,7 @@ patrimonio-pwa.json
 bens.json
 *.backup.json
 *.local.json
+CONTEXTO_PRIVADO.md
 
 # Configuração local e credenciais
 .env

@@ -4,7 +4,7 @@ PWA *mobile-first* para organizar as transferências mensais do João e da Paula
 
 As transferências são geradas a partir de rubricas configuráveis e agrupadas por pessoa, conta de origem e destino. Cada grupo permite consultar a decomposição das rubricas, marcar o movimento como efetuado e manter o histórico mensal.
 
-Os dados vivem num ficheiro JSON: a app funciona localmente e pode sincronizar esse ficheiro com Google Drive. A futura área de depósitos e património usará o mesmo JSON.
+As transferências e o património usam ficheiros JSON distintos: a app funciona localmente e pode sincronizar ambos com o Google Drive.
 
 ## Executar localmente
 
