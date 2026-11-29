@@ -68,8 +68,12 @@
     const disabled = busy ? " disabled" : "";
     return `<header class="page-header patrimony-head">
       <div><p class="eyebrow">Poupanças · <span class="build-version">${buildVersion()}</span></p><h1>Património Filha</h1></div>
-      <button class="button patrimony-button" data-s-new${disabled}>+ Registo</button>
+      <div class="top-actions">
+        <button class="button patrimony-button" data-s-new${disabled}>+ Registo</button>
+        <button class="icon-button patrimony-sync" data-s-sync${disabled} aria-label="Sincronizar Património Filha">↻</button>
+      </div>
     </header>
+    ${saved.pending ? '<p class="help patrimony-warning">Alterações locais por sincronizar.</p>' : ""}
     <div class="month-picker patrimony-picker">
       <button class="icon-button" data-s-month="-1" aria-label="Mês anterior">‹</button>
       <strong>${monthLabel(selectedMonth)}</strong>
@@ -83,14 +87,7 @@
       <div><strong>${escapeHtml(entry.institution)} · ${escapeHtml(entry.product)}</strong><span>${entry.date}</span></div>
       <strong>${money(entry.amountCents)}</strong>
     </div>`).join("") : '<div class="empty-card">Sem registos neste mês.</div>'}
-    <div class="section-title"><h2>Google Drive</h2></div>
-    <div class="list-row">
-      <div><strong>Cópia de Património Filha</strong><span>${saved.pending ? "Alterações locais por sincronizar" : "Ficheiro próprio no Google Drive"}</span></div>
-      <div class="row-actions">
-        <button class="small-button" data-s-load${disabled}>Carregar do Drive</button>
-        <button class="small-button" data-s-sync${disabled}>Sincronizar</button>
-      </div>
-    </div>${nav()}`;
+    ${nav()}`;
   }
 
   function newRecord() {
@@ -192,16 +189,17 @@
     });
   }
 
-  async function withDrive(action) {
-    if (busy) return;
+  async function withDrive(action, access) {
+    if (busy) return "operação em curso";
     busy = true;
     render();
     try {
-      const token = await googleToken();
+      const token = access || await googleToken();
       const file = await findFile(token);
       ensureCurrentCopy();
-      await action(file, token);
+      return await action(file, token);
     } catch (error) {
+      if (access) throw error;
       toast(error.message || "Não foi possível aceder ao Google Drive.");
     } finally {
       busy = false;
@@ -214,19 +212,18 @@
     selectedMonth = latestMonth();
   }
 
-  function load() {
+  function load(access) {
     return withDrive(async (file, token) => {
-      if (!file) throw new Error("Ainda não existe uma cópia de Património Filha nesta conta.");
+      if (!file) return "sem cópia";
       const data = await readFile(file, token);
-      if (saved.pending && !confirm("Substituir as alterações locais pela cópia do Drive?")) return;
       keepDriveCopy(data, file);
-      toast("Património Filha carregado do Drive.");
-    });
+      return "carregado";
+    }, access);
   }
 
   function sync() {
     if (!saved.pending) {
-      toast("Sem alterações locais. Use Carregar do Drive para obter a cópia existente.");
+      toast("Sem alterações locais. Use Dados → Ligar ao Drive para carregar a cópia existente.");
       return;
     }
     return withDrive(async (file, token) => {
@@ -236,14 +233,14 @@
       } else if (file.id !== saved.drive?.id || file.version !== saved.drive?.version) {
         const remote = await readFile(file, token);
         if (JSON.stringify(remote) !== JSON.stringify(saved.data)) {
-          throw new Error("Existe outra versão no Drive. Use Carregar do Drive antes de sincronizar.");
+          throw new Error("Existe outra versão no Drive. Use Dados → Ligar ao Drive antes de sincronizar.");
         }
         keepDriveCopy(remote, file);
       } else {
         const latest = await driveJson(DRIVE + "/" + encodeURIComponent(file.id) +
           "?fields=" + FILE_FIELDS, token);
         if (latest.version !== file.version) {
-          throw new Error("A cópia do Drive mudou. Use Carregar do Drive antes de sincronizar.");
+          throw new Error("A cópia do Drive mudou. Use Dados → Ligar ao Drive antes de sincronizar.");
         }
         ensureCurrentCopy();
         const updated = await driveJson(UPLOAD + "/" + encodeURIComponent(file.id) +
@@ -269,9 +266,10 @@
   }
 
   window.savingsPage = page;
+  window.connectSavings = load;
+  window.hasLocalSavings = () => localStorage.getItem(KEY) !== null;
   window.bindSavings = () => {
     document.querySelector("[data-s-new]")?.addEventListener("click", newRecord);
-    document.querySelector("[data-s-load]")?.addEventListener("click", load);
     document.querySelector("[data-s-sync]")?.addEventListener("click", sync);
     document.querySelectorAll("[data-s-month]").forEach((button) => {
       button.onclick = () => {

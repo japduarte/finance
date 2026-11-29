@@ -4,7 +4,7 @@ PWA *mobile-first* para organizar as transferências mensais do João e da Paula
 
 As transferências são geradas a partir de rubricas configuráveis e agrupadas por pessoa, conta de origem e destino. Cada grupo permite consultar a decomposição das rubricas, marcar o movimento como efetuado e manter o histórico mensal.
 
-As transferências e o património usam ficheiros JSON distintos: a app funciona localmente e pode sincronizar ambos com o Google Drive.
+Finanças, Património e Património Filha usam ficheiros JSON distintos. A app funciona localmente e pode sincronizar as três secções com o Google Drive.
 
 ## Executar localmente
 
@@ -34,7 +34,7 @@ Para sincronizar, é necessário criar um OAuth Client ID Google do tipo **Web a
 6. Crie o cliente e copie apenas o **Client ID** (termina em `.apps.googleusercontent.com`). Não é necessário, nem seguro, colocar o *Client secret* na PWA.
 7. O Client ID já está configurado na PWA. Ao usar o botão de sincronização, autorize a conta Google: a app cria o ficheiro `financas-pwa.json` no Drive.
 
-Noutro telemóvel, escolha **Dados → Ligar ao Drive**. Depois da autorização Google, a app procura automaticamente o ficheiro `financas-pwa.json` criado por esta PWA e carrega-o. Não é necessário copiar o Client ID, nem o ID ou URL do ficheiro.
+Noutro telemóvel, escolha **Dados → Ligar ao Drive**. Se já houver dados locais em qualquer secção, a app pede uma única confirmação antes de os substituir. Depois da autorização Google, a app carrega as cópias disponíveis dos três ficheiros.
 
 As origens JavaScript autorizadas identificam os domínios a partir dos quais a app pode pedir acesso ao Google. A Drive API tem de estar ativada no mesmo projeto Google Cloud. Consulte a documentação oficial sobre [clientes OAuth Web](https://developers.google.com/identity/sign-in/web/server-side-flow) e [ativação da Drive API](https://developers.google.com/workspace/drive/api/quickstart/js).
 
@@ -46,4 +46,4 @@ A especificação funcional e o modelo de dados estão em [ESPECIFICACAO_FUNCION
 
 Em **Dados**, use **Exportar** ou **Importar** junto de **Finanças**, **Património** ou **Património Filha**. O nome do ficheiro inclui a data local da exportação no formato AAAA-MM-DD. Os ficheiros originais da aplicação e os antigos ficheiros de Património no formato bens.json continuam a poder ser importados. A importação substitui a cópia local da secção escolhida. O envio para o Drive é uma ação separada.
 
-Em **Património Filha**, pode registar saldos por instituição e produto, navegar pelo histórico mensal e consultar o total de cada mês. Use **Sincronizar** para gravar no ficheiro poupancas-pwa.json do Google Drive e **Carregar do Drive** para recuperar essa cópia noutro dispositivo. O ficheiro é independente dos ficheiros de Finanças e Património. Os ficheiros JSON de dados e as exportações com data ficam excluídos do Git e da publicação no GitHub Pages.
+Em **Património Filha**, pode registar saldos por instituição e produto, navegar pelo histórico mensal e consultar o total de cada mês. Use **↻** no cabeçalho para gravar no ficheiro `poupancas-pwa.json` do Google Drive. Para recuperar a cópia, use **Dados → Ligar ao Drive**. O ficheiro é independente dos ficheiros de Finanças e Património. Os ficheiros JSON de dados e as exportações com data ficam excluídos do Git e da publicação no GitHub Pages.
