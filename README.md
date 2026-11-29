@@ -41,3 +41,9 @@ As origens JavaScript autorizadas identificam os domínios a partir dos quais a 
 ## Documentação
 
 A especificação funcional e o modelo de dados estão em [ESPECIFICACAO_FUNCIONALIDADE_1.md](ESPECIFICACAO_FUNCIONALIDADE_1.md).
+
+## Cópias de segurança
+
+Em **Dados**, use **Exportar** ou **Importar** junto de **Finanças**, **Património** ou **Património Filha**. O nome do ficheiro inclui a data local da exportação no formato AAAA-MM-DD. Os ficheiros originais da aplicação e os antigos ficheiros de Património no formato bens.json continuam a poder ser importados. A importação substitui a cópia local da secção escolhida. O envio para o Drive é uma ação separada.
+
+Em **Património Filha**, pode registar saldos por instituição e produto, navegar pelo histórico mensal e consultar o total de cada mês. Use **Sincronizar** para gravar no ficheiro poupancas-pwa.json do Google Drive e **Carregar do Drive** para recuperar essa cópia noutro dispositivo. O ficheiro é independente dos ficheiros de Finanças e Património. Os ficheiros JSON de dados e as exportações com data ficam excluídos do Git e da publicação no GitHub Pages.

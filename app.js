@@ -52,11 +52,21 @@ function monthlyGroups(month) {
     const key = groupId(rule); if (!groups.has(key)) groups.set(key, { id:key, ruleIds:[], rules:[], personId:rule.personId, sourceAccountId:rule.sourceAccountId, destinationId:rule.destinationId });
     const g = groups.get(key); g.rules.push(rule); g.ruleIds.push(rule.id);
   });
-  return [...groups.values()].map((g) => ({ ...g, plannedAmountCents:g.rules.reduce((a,r) => a+r.amountCents,0), execution: tr().monthlyExecutions[month]?.find((e) => e.id === `${month}-${g.id}`) }));
+  return [...groups.values()].map((g) => ({ ...g, plannedAmountCents:g.rules.reduce((a,r) => a+r.amountCents,0), execution: tr().monthlyExecutions[month]?.find((e) => e.id === `${month}-${escapeHtml(g.id)}`) }));
 }
 function execFor(group) { return group.execution || { status:"pending", plannedAmountCents:group.plannedAmountCents }; }
 function scheduledText(group, month) { const p = personFor(group.personId); const executionMonth = shiftMonth(month, -p.planningMonthOffset); return `${p.transferDays.map((d)=>`${d}`).join(" ou ")} ${new Intl.DateTimeFormat("pt-PT",{month:"short"}).format(new Date(`${executionMonth}-02T12:00:00`))}`; }
-function render() { document.querySelector("#app").innerHTML = state.page === "transfers" ? transferPage() : state.page === "rules" ? rulesPage() : state.page === "patrimony" ? window.patrimonyPage() : settingsPage(); bind(); }
+function render() {
+  const pages = {
+    transfers: transferPage,
+    rules: rulesPage,
+    patrimony: window.patrimonyPage,
+    savings: window.savingsPage,
+    settings: settingsPage,
+  };
+  document.querySelector("#app").innerHTML = pages[state.page]();
+  bind();
+}
 function transferPage() {
   const groups = monthlyGroups(state.month), pending = groups.filter((g)=>execFor(g).status === "pending"), done = groups.filter((g)=>execFor(g).status !== "pending");
   const total = pending.reduce((a,g)=>a+g.plannedAmountCents,0);
@@ -65,23 +75,156 @@ function transferPage() {
   const each = tr().people.map((p)=>{const planned=groups.filter(g=>g.personId===p.id&&execFor(g).status!=="skipped").reduce((a,g)=>a+(execFor(g).actualAmountCents ?? g.plannedAmountCents),0);return {p, amount:pending.filter(g=>g.personId===p.id).reduce((a,g)=>a+g.plannedAmountCents,0), remaining:(incomes()[p.id]||0)-planned};});
   return `<header class="top"><div><p class="eyebrow">Planeamento mensal</p><h1>Transferências</h1></div><div class="top-actions"><span class="build-version" title="Versão publicada">${buildVersion()}</span><button class="icon-button" data-action="sync" aria-label="Sincronizar">↻</button></div></header>${transfersLoadedFromDrive?"":`<p class="help transfers-warning">Esta cópia ainda não foi carregada do Drive nesta sessão. Use <strong>Dados → Ligar</strong> antes de alterar ou sincronizar.</p>`}${tr().drive.lastSyncedAt?`<p class="help sync-note">Última sincro: <strong>${new Date(tr().drive.lastSyncedAt).toLocaleString("pt-PT")}</strong></p>`:""}
   <div class="month-picker"><button class="icon-button" data-month="-1">‹</button><strong>${monthLabel(state.month)}</strong><button class="icon-button" data-month="1">›</button></div>
-  <section class="summary"><div class="summary-heading"><div><small>Por transferir</small><div class="summary-value">${money(total)}</div><small>${pending.length} movimento${pending.length===1?"":"s"} pendente${pending.length===1?"":"s"}</small></div><button class="summary-edit" data-action="edit-income">Rendimentos</button></div><div class="summary-grid"><div><small>Disponível após transferências</small><div class="summary-value">${money(totalIncome-plannedTotal)}</div><small>Rendimento mensal: ${money(totalIncome)}</small></div><div class="person-totals">${each.map(({p,remaining})=>`<div class="person-total"><span>${p.name}</span><strong>${money(remaining)}</strong></div>`).join("")}</div></div></section>
+  <section class="summary"><div class="summary-heading"><div><small>Por transferir</small><div class="summary-value">${money(total)}</div><small>${pending.length} movimento${pending.length===1?"":"s"} pendente${pending.length===1?"":"s"}</small></div><button class="summary-edit" data-action="edit-income">Rendimentos</button></div><div class="summary-grid"><div><small>Disponível após transferências</small><div class="summary-value">${money(totalIncome-plannedTotal)}</div><small>Rendimento mensal: ${money(totalIncome)}</small></div><div class="person-totals">${each.map(({p,remaining})=>`<div class="person-total"><span>${escapeHtml(p.name)}</span><strong>${money(remaining)}</strong></div>`).join("")}</div></div></section>
   <div class="section-title"><h2>Por fazer</h2><span class="muted">${pending.length}</span></div>${pending.length ? pending.map((g)=>card(g)).join("") : `<div class="empty-card">Tudo tratado neste mês.</div>`}
   ${done.length ? `<div class="section-title"><h2>Concluídas</h2><span class="muted">${done.length}</span></div>${done.map((g)=>card(g)).join("")}` : ""}${nav()}`;
 }
-function card(g) { const ex = execFor(g), p=personFor(g.personId), account=accountFor(g.sourceAccountId), dest=destFor(g.destinationId), isOpen=state.open===g.id; const label={pending:"Pendente",done:"Efetuada",skipped:"Dispensada"}[ex.status]; return `<article class="transfer-card ${ex.status==="done"?"is-done":""}"><button class="transfer-main" data-open="${g.id}"><div class="route">${p.name} <span>· ${account.name} → ${dest.name}</span></div><div class="amount">${money(ex.actualAmountCents ?? g.plannedAmountCents)}</div><div class="card-note">${g.rules.map(r=>r.name).join(" · ")} · dia ${scheduledText(g,state.month)}</div><span class="status ${ex.status}">${label}</span></button>${isOpen?`<div class="details"><ul class="breakdown">${g.rules.map(r=>`<li><span>${r.name}</span><strong>${money(r.amountCents)}</strong></li>`).join("")}</ul><div class="actions">${ex.status==="pending"?`<button class="button" data-complete="${g.id}">Marcar efetuada</button><button class="button secondary" data-skip="${g.id}">Dispensar</button>`:`<button class="button secondary" data-reset="${g.id}">Reabrir</button>`}</div></div>`:""}</article>`; }
-function nav() { return `<nav class="bottom-nav"><button class="nav-button ${state.page==="transfers"?"active":""}" data-page="transfers">Transferências</button><button class="nav-button ${state.page==="rules"?"active":""}" data-page="rules">Rubricas</button><button class="nav-button ${state.page==="patrimony"?"active":""}" data-page="patrimony">Património</button><button class="nav-button ${state.page==="settings"?"active":""}" data-page="settings">Dados</button></nav>`; }
-function rulesPage() { return `<header class="page-header"><div><p class="eyebrow">Configuração</p><h1>Rubricas</h1></div><button class="button" data-action="new-rule">+ Nova</button></header><p class="help">As rubricas com a mesma pessoa, origem e destino são agrupadas numa única transferência.</p>${tr().monthlyRules.filter(r=>r.active).map(r=>{const p=personFor(r.personId),a=accountFor(r.sourceAccountId),d=destFor(r.destinationId);return `<div class="list-row"><div><strong>${r.name} · ${money(r.amountCents)}</strong><span>${p.name} · ${a.name} → ${d.name}</span></div><div class="row-actions"><button class="small-button" data-edit="${r.id}">Editar</button><button class="small-button" data-disable="${r.id}">Pausar</button></div></div>`}).join("") || `<div class="empty-card">Ainda não existem rubricas.</div>`}${nav()}`; }
-function settingsPage() { return `<header class="page-header settings-head"><div><p class="eyebrow">Dados e sincronização</p><h1>Google Drive</h1></div><button class="small-button" data-action="drive-settings">OAuth</button></header><p class="help">As transferências e o património são guardados em ficheiros distintos no Drive. Use <strong>Ligar</strong> para carregar ambos neste dispositivo.</p><div class="list-row"><div><strong>Ligar ao Drive</strong><span>Carrega financas-pwa.json e patrimonio-pwa.json</span></div><button class="small-button" data-action="drive-connect">Ligar</button></div><div class="list-row"><div><strong>Exportar transferências</strong><span>Guarda uma cópia local de financas-pwa.json</span></div><button class="small-button" data-action="export">Exportar</button></div><div class="list-row"><div><strong>Importar transferências</strong><span>Substitui a cópia local de financas-pwa.json</span></div><button class="small-button" data-action="import">Importar</button></div><input id="import-file" type="file" accept="application/json" hidden>${nav()}`; }
-function openIncomeEditor(){const dlg=document.createElement("dialog");dlg.innerHTML=`<form class="modal" method="dialog" id="income-form"><div class="modal-head"><h2>Rendimentos mensais</h2><button class="icon-button" value="cancel">×</button></div><p class="help">Valores usados para calcular o dinheiro disponível depois de todas as transferências planeadas.</p><div class="form-grid">${tr().people.map(p=>`<label class="full">${p.name}<input required min="0" step="0.01" type="number" name="${p.id}" value="${((incomes()[p.id]||0)/100).toFixed(2)}"></label>`).join("")}</div><div class="modal-actions"><button class="button secondary" value="cancel">Cancelar</button><button class="button" value="default">Guardar</button></div></form>`;document.body.append(dlg);dlg.showModal();dlg.addEventListener("close",()=>dlg.remove());dlg.querySelector("#income-form").addEventListener("submit",()=>{const f=new FormData(dlg.querySelector("#income-form"));tr().people.forEach(p=>{incomes()[p.id]=Math.round(Number(f.get(p.id))*100);});save();toast("Rendimentos guardados");});}
-function openRule(rule) { state.editingRule=rule || null; const r=rule || { name:"",personId:tr().people[0].id,sourceAccountId:tr().accounts[0].id,destinationId:tr().destinations[0].id,amountCents:0,kind:"despesa",group:true,active:true }; const opts=(items,sel)=>items.map(x=>`<option value="${x.id}" ${x.id===sel?"selected":""}>${x.name}</option>`).join(""); const dlg=document.createElement("dialog"); dlg.innerHTML=`<form class="modal" method="dialog" id="rule-form"><div class="modal-head"><h2>${rule?"Editar rubrica":"Nova rubrica"}</h2><button class="icon-button" value="cancel">×</button></div><div class="form-grid"><label class="full">Nome<input required name="name" value="${r.name}"></label><label>Valor (€)<input required min="0" step="0.01" type="number" name="amount" value="${(r.amountCents/100).toFixed(2)}"></label><label>Tipo<select name="kind"><option value="despesa">Despesa corrente</option><option value="poupanca">Poupança</option><option value="despesa_futura">Objetivo futuro</option><option value="transferencia_fixa">Transferência fixa</option></select></label><label>Pessoa<select name="personId">${opts(tr().people,r.personId)}</select></label><label>Conta de origem<select name="sourceAccountId">${opts(tr().accounts,r.sourceAccountId)}</select></label><label class="full">Destino<select name="destinationId">${opts(tr().destinations,r.destinationId)}</select></label><label class="toggle full"><input type="checkbox" name="group" ${r.group?"checked":""}>Agrupar quando origem e destino coincidirem</label></div><div class="modal-actions"><button class="button secondary" value="cancel">Cancelar</button><button class="button" value="default">Guardar</button></div></form>`; document.body.append(dlg); dlg.showModal(); dlg.querySelector("select[name=kind]").value=r.kind; dlg.addEventListener("close",()=>dlg.remove()); dlg.querySelector("#rule-form").addEventListener("submit",()=>{const f=new FormData(dlg.querySelector("#rule-form")); const item={...r,id:r.id||uid("rule"),name:f.get("name").trim(),personId:f.get("personId"),sourceAccountId:f.get("sourceAccountId"),destinationId:f.get("destinationId"),amountCents:Math.round(Number(f.get("amount"))*100),kind:f.get("kind"),group:f.has("group"),active:true}; const i=tr().monthlyRules.findIndex(x=>x.id===item.id); if(i>-1)tr().monthlyRules[i]=item; else tr().monthlyRules.push(item); save(); toast("Rubrica guardada");}); }
+function card(g) { const ex = execFor(g), p=personFor(g.personId), account=accountFor(g.sourceAccountId), dest=destFor(g.destinationId), isOpen=state.open===g.id; const label={pending:"Pendente",done:"Efetuada",skipped:"Dispensada"}[ex.status]; return `<article class="transfer-card ${ex.status==="done"?"is-done":""}"><button class="transfer-main" data-open="${escapeHtml(g.id)}"><div class="route">${escapeHtml(p.name)} <span>· ${escapeHtml(account.name)} → ${escapeHtml(dest.name)}</span></div><div class="amount">${money(ex.actualAmountCents ?? g.plannedAmountCents)}</div><div class="card-note">${g.rules.map(r=>escapeHtml(r.name)).join(" · ")} · dia ${scheduledText(g,state.month)}</div><span class="status ${escapeHtml(ex.status)}">${label}</span></button>${isOpen?`<div class="details"><ul class="breakdown">${g.rules.map(r=>`<li><span>${escapeHtml(r.name)}</span><strong>${money(r.amountCents)}</strong></li>`).join("")}</ul><div class="actions">${ex.status==="pending"?`<button class="button" data-complete="${escapeHtml(g.id)}">Marcar efetuada</button><button class="button secondary" data-skip="${escapeHtml(g.id)}">Dispensar</button>`:`<button class="button secondary" data-reset="${escapeHtml(g.id)}">Reabrir</button>`}</div></div>`:""}</article>`; }
+function nav() { return `<nav class="bottom-nav"><button class="nav-button ${state.page==="transfers"?"active":""}" data-page="transfers">Transferências</button><button class="nav-button ${state.page==="rules"?"active":""}" data-page="rules">Rubricas</button><button class="nav-button ${state.page==="patrimony"?"active":""}" data-page="patrimony">Património</button><button class="nav-button ${state.page==="savings"?"active":""}" data-page="savings">Património Filha</button><button class="nav-button ${state.page==="settings"?"active":""}" data-page="settings">Dados</button></nav>`; }
+function rulesPage() { return `<header class="page-header"><div><p class="eyebrow">Configuração</p><h1>Rubricas</h1></div><button class="button" data-action="new-rule">+ Nova</button></header><p class="help">As rubricas com a mesma pessoa, origem e destino são agrupadas numa única transferência.</p>${tr().monthlyRules.filter(r=>r.active).map(r=>{const p=personFor(r.personId),a=accountFor(r.sourceAccountId),d=destFor(r.destinationId);return `<div class="list-row"><div><strong>${escapeHtml(r.name)} · ${money(r.amountCents)}</strong><span>${escapeHtml(p.name)} · ${escapeHtml(a.name)} → ${escapeHtml(d.name)}</span></div><div class="row-actions"><button class="small-button" data-edit="${escapeHtml(r.id)}">Editar</button><button class="small-button" data-disable="${escapeHtml(r.id)}">Pausar</button></div></div>`}).join("") || `<div class="empty-card">Ainda não existem rubricas.</div>`}${nav()}`; }
+function backupRow(label, section, detail) {
+  return `<div class="list-row">
+    <div><strong>${label}</strong><span>${detail}</span></div>
+    <div class="row-actions">
+      <button class="small-button" data-backup-export="${section}" aria-label="Exportar ${label}">Exportar</button>
+      <button class="small-button" data-backup-import="${section}" aria-label="Importar ${label}">Importar</button>
+      <input id="backup-${section}" type="file" accept=".json,application/json" hidden>
+    </div>
+  </div>`;
+}
+
+function settingsPage() {
+  return `<header class="page-header settings-head">
+    <div><p class="eyebrow">Dados e sincronização</p><h1>Google Drive</h1></div>
+    <button class="small-button" data-action="drive-settings">OAuth</button>
+  </header>
+  <div class="list-row">
+    <div><strong>Ligar ao Drive</strong><span>Carrega transferências e património</span></div>
+    <button class="small-button" data-action="drive-connect">Ligar</button>
+  </div>
+  <p class="help">Para sincronizar Património Filha, abra a secção com esse nome.</p>
+  <div class="section-title"><h2>Cópias de segurança</h2></div>
+  <p class="help">As exportações incluem a data no nome do ficheiro. A importação substitui apenas os dados locais da secção escolhida.</p>
+  ${backupRow("Finanças", "transfers", "Transferências, rubricas e histórico")}
+  ${backupRow("Património", "patrimony", "Saldos, dívidas e notas")}
+  ${backupRow("Património Filha", "savings", "Saldos e histórico mensal")}
+  ${nav()}`;
+}
+function openIncomeEditor(){const dlg=document.createElement("dialog");dlg.innerHTML=`<form class="modal" method="dialog" id="income-form"><div class="modal-head"><h2>Rendimentos mensais</h2><button class="icon-button" value="cancel">×</button></div><p class="help">Valores usados para calcular o dinheiro disponível depois de todas as transferências planeadas.</p><div class="form-grid">${tr().people.map(p=>`<label class="full">${escapeHtml(p.name)}<input required min="0" step="0.01" type="number" name="${escapeHtml(p.id)}" value="${((incomes()[p.id]||0)/100).toFixed(2)}"></label>`).join("")}</div><div class="modal-actions"><button class="button secondary" value="cancel">Cancelar</button><button class="button" value="default">Guardar</button></div></form>`;document.body.append(dlg);dlg.showModal();dlg.addEventListener("close",()=>dlg.remove());dlg.querySelector("#income-form").addEventListener("submit",()=>{const f=new FormData(dlg.querySelector("#income-form"));tr().people.forEach(p=>{incomes()[p.id]=Math.round(Number(f.get(p.id))*100);});save();toast("Rendimentos guardados");});}
+function openRule(rule) { state.editingRule=rule || null; const r=rule || { name:"",personId:tr().people[0]?.id || "",sourceAccountId:tr().accounts[0]?.id || "",destinationId:tr().destinations[0]?.id || "",amountCents:0,kind:"despesa",group:true,active:true }; const opts=(items,sel)=>items.map(x=>`<option value="${escapeHtml(x.id)}" ${x.id===sel?"selected":""}>${escapeHtml(x.name)}</option>`).join(""); const dlg=document.createElement("dialog"); dlg.innerHTML=`<form class="modal" method="dialog" id="rule-form"><div class="modal-head"><h2>${rule?"Editar rubrica":"Nova rubrica"}</h2><button class="icon-button" value="cancel">×</button></div><div class="form-grid"><label class="full">Nome<input required name="name" value="${escapeHtml(r.name)}"></label><label>Valor (€)<input required min="0" step="0.01" type="number" name="amount" value="${(r.amountCents/100).toFixed(2)}"></label><label>Tipo<select name="kind"><option value="despesa">Despesa corrente</option><option value="poupanca">Poupança</option><option value="despesa_futura">Objetivo futuro</option><option value="transferencia_fixa">Transferência fixa</option></select></label><label>Pessoa<select name="personId">${opts(tr().people,r.personId)}</select></label><label>Conta de origem<select name="sourceAccountId">${opts(tr().accounts,r.sourceAccountId)}</select></label><label class="full">Destino<select name="destinationId">${opts(tr().destinations,r.destinationId)}</select></label><label class="toggle full"><input type="checkbox" name="group" ${r.group?"checked":""}>Agrupar quando origem e destino coincidirem</label></div><div class="modal-actions"><button class="button secondary" value="cancel">Cancelar</button><button class="button" value="default">Guardar</button></div></form>`; document.body.append(dlg); dlg.showModal(); dlg.querySelector("select[name=kind]").value=r.kind; dlg.addEventListener("close",()=>dlg.remove()); dlg.querySelector("#rule-form").addEventListener("submit",()=>{const f=new FormData(dlg.querySelector("#rule-form")); const item={...r,id:r.id||uid("rule"),name:f.get("name").trim(),personId:f.get("personId"),sourceAccountId:f.get("sourceAccountId"),destinationId:f.get("destinationId"),amountCents:Math.round(Number(f.get("amount"))*100),kind:f.get("kind"),group:f.has("group"),active:true}; const i=tr().monthlyRules.findIndex(x=>x.id===item.id); if(i>-1)tr().monthlyRules[i]=item; else tr().monthlyRules.push(item); save(); toast("Rubrica guardada");}); }
 function setExecution(group,status) { const list=tr().monthlyExecutions[state.month] ||= []; const id=`${state.month}-${group.id}`, index=list.findIndex(e=>e.id===id); if(status==="pending") { if(index>-1) list.splice(index,1); } else { const record={id,ruleIds:group.ruleIds,plannedAmountCents:group.plannedAmountCents,status,completedAt:new Date().toISOString().slice(0,10),actualAmountCents:group.plannedAmountCents,note:""}; if(index>-1)list[index]=record; else list.push(record); } state.open=null; save(); toast(status==="done"?"Transferência registada":"Transferência atualizada"); }
-function bind() { document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>{state.page=b.dataset.page;state.open=null;render();}); document.querySelectorAll("[data-month]").forEach(b=>b.onclick=()=>{state.month=shiftMonth(state.month,Number(b.dataset.month));state.open=null;render();}); document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{state.open=state.open===b.dataset.open?null:b.dataset.open;render();}); const group=(id)=>monthlyGroups(state.month).find(g=>g.id===id); document.querySelectorAll("[data-complete]").forEach(b=>b.onclick=()=>setExecution(group(b.dataset.complete),"done")); document.querySelectorAll("[data-skip]").forEach(b=>b.onclick=()=>setExecution(group(b.dataset.skip),"skipped")); document.querySelectorAll("[data-reset]").forEach(b=>b.onclick=()=>setExecution(group(b.dataset.reset),"pending")); document.querySelector("[data-action=new-rule]")?.addEventListener("click",()=>openRule()); document.querySelector("[data-action=edit-income]")?.addEventListener("click",openIncomeEditor); document.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>openRule(getById(tr().monthlyRules,b.dataset.edit))); document.querySelectorAll("[data-disable]").forEach(b=>b.onclick=()=>{getById(tr().monthlyRules,b.dataset.disable).active=false;save();toast("Rubrica pausada");}); document.querySelector("[data-action=export]")?.addEventListener("click",exportData); document.querySelector("[data-action=import]")?.addEventListener("click",()=>document.querySelector("#import-file").click()); document.querySelector("#import-file")?.addEventListener("change",importData); document.querySelector("[data-action=sync]")?.addEventListener("click",syncDrive); document.querySelector("[data-action=drive-settings]")?.addEventListener("click",driveSettings); document.querySelector("[data-action=drive-connect]")?.addEventListener("click",connectAllDrive); document.querySelector("[data-action=drive-load]")?.addEventListener("click",loadDrive); if(state.page==="patrimony")window.bindPatrimony(); }
-function exportData(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));a.download="financas-pwa.json";a.click();URL.revokeObjectURL(a.href);}
-function importData(e){const file=e.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{const candidate=JSON.parse(reader.result);if(!candidate.transfers)throw Error();data=candidate;save();toast("Dados importados");}catch{toast("Este ficheiro não contém dados válidos.");}};reader.readAsText(file);}
+function bind() { document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>{state.page=b.dataset.page;state.open=null;render();}); document.querySelectorAll("[data-month]").forEach(b=>b.onclick=()=>{state.month=shiftMonth(state.month,Number(b.dataset.month));state.open=null;render();}); document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{state.open=state.open===b.dataset.open?null:b.dataset.open;render();}); const group=(id)=>monthlyGroups(state.month).find(g=>g.id===id); document.querySelectorAll("[data-complete]").forEach(b=>b.onclick=()=>setExecution(group(b.dataset.complete),"done")); document.querySelectorAll("[data-skip]").forEach(b=>b.onclick=()=>setExecution(group(b.dataset.skip),"skipped")); document.querySelectorAll("[data-reset]").forEach(b=>b.onclick=()=>setExecution(group(b.dataset.reset),"pending")); document.querySelector("[data-action=new-rule]")?.addEventListener("click",()=>openRule()); document.querySelector("[data-action=edit-income]")?.addEventListener("click",openIncomeEditor); document.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>openRule(getById(tr().monthlyRules,b.dataset.edit))); document.querySelectorAll("[data-disable]").forEach(b=>b.onclick=()=>{getById(tr().monthlyRules,b.dataset.disable).active=false;save();toast("Rubrica pausada");}); document.querySelector("[data-action=sync]")?.addEventListener("click",syncDrive); document.querySelector("[data-action=drive-settings]")?.addEventListener("click",driveSettings); document.querySelector("[data-action=drive-connect]")?.addEventListener("click",connectAllDrive); document.querySelector("[data-action=drive-load]")?.addEventListener("click",loadDrive); if(state.page==="patrimony")window.bindPatrimony(); if(state.page==="savings")window.bindSavings(); if(state.page==="settings"){bindBackupControls("transfers",exportData,importData);window.bindPatrimonyBackups();window.bindSavingsBackups();} }
+function localDate(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function isIsoDate(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;",
+  })[char]);
+}
+
+function exportJsonBackup(baseName, contents) {
+  const blob = new Blob([JSON.stringify(contents, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${baseName}-${localDate()}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function bindBackupControls(section, exportBackup, importBackup) {
+  const input = document.querySelector(`#backup-${section}`);
+  if (!input) return;
+  document.querySelector(`[data-backup-export="${section}"]`)?.addEventListener("click", exportBackup);
+  document.querySelector(`[data-backup-import="${section}"]`)?.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      importBackup(JSON.parse(await file.text()));
+    } catch (error) {
+      toast(error instanceof SyntaxError ? "O ficheiro não contém JSON válido." : error.message);
+    }
+  });
+}
+
+function exportData() {
+  exportJsonBackup("financas-pwa", { ...data, transfers: { ...tr(), drive: undefined } });
+}
+
+function validTransferBackup(transfers) {
+  const namedEntries = (entries) => Array.isArray(entries) &&
+    entries.every((entry) => typeof entry?.id === "string" && typeof entry.name === "string");
+  if (!namedEntries(transfers?.people) || !namedEntries(transfers.accounts) ||
+      !namedEntries(transfers.destinations) || !namedEntries(transfers.monthlyRules)) return false;
+  if (!transfers.people.every((person) => Array.isArray(person.transferDays) &&
+      person.transferDays.every(Number.isInteger) && Number.isInteger(person.planningMonthOffset))) return false;
+
+  const people = new Set(transfers.people.map((person) => person.id));
+  const accounts = new Set(transfers.accounts.map((account) => account.id));
+  const destinations = new Set(transfers.destinations.map((destination) => destination.id));
+  if (!transfers.monthlyRules.every((rule) => people.has(rule.personId) &&
+      accounts.has(rule.sourceAccountId) && destinations.has(rule.destinationId) &&
+      Number.isSafeInteger(rule.amountCents))) return false;
+
+  const executions = transfers.monthlyExecutions ?? {};
+  if (!isRecord(executions) || !Object.values(executions).every((month) =>
+      Array.isArray(month) && month.every((entry) => isRecord(entry) &&
+        ["pending", "done", "skipped"].includes(entry.status)))) return false;
+  const incomes = transfers.monthlyIncomes ?? {};
+  return isRecord(incomes) && Object.values(incomes).every(Number.isSafeInteger);
+}
+
+function importData(candidate) {
+  const transfers = candidate?.transfers;
+  if (!validTransferBackup(transfers)) {
+    throw new Error("O ficheiro não contém uma cópia válida de Finanças.");
+  }
+  if (!confirm("Substituir a cópia local de Finanças pelo ficheiro escolhido?")) return;
+  const imported = {
+    ...candidate,
+    updatedAt: new Date().toISOString(),
+    transfers: {
+      ...transfers,
+      monthlyExecutions: transfers.monthlyExecutions ?? {},
+      drive: { ...tr().drive, syncStatus: "local", lastSyncedAt: undefined },
+    },
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(imported));
+  data = imported;
+  render();
+  toast("Finanças importadas neste dispositivo.");
+}
 function driveSettings(){const id=prompt("ID de cliente OAuth Google (Web application):",googleClientId());if(id===null)return;tr().drive.clientId=id.trim()===DEFAULT_GOOGLE_CLIENT_ID?"":id.trim();save();toast("Configuração Google guardada");}
 function googleScript() { return new Promise((resolve,reject)=>{ if(window.google?.accounts?.oauth2) return resolve(); const s=document.createElement("script"); s.src="https://accounts.google.com/gsi/client";s.async=true;s.onload=resolve;s.onerror=()=>reject(new Error("Não foi possível carregar a autenticação Google."));document.head.append(s); }); }
-async function googleToken(){ await googleScript(); return new Promise((resolve,reject)=>{ const client=google.accounts.oauth2.initTokenClient({client_id:googleClientId(),scope:"https://www.googleapis.com/auth/drive.file",callback:(response)=>response.error?reject(new Error(response.error)):resolve(response.access_token)});client.requestAccessToken({prompt:"consent"}); }); }
+async function googleToken() {
+  await googleScript();
+  return new Promise((resolve, reject) => {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: googleClientId(),
+      scope: "https://www.googleapis.com/auth/drive.file",
+      callback: (response) => response.error ? reject(new Error(response.error)) : resolve(response.access_token),
+      error_callback: ({ type }) => reject(new Error(type === "popup_closed"
+        ? "A ligação ao Google Drive foi cancelada."
+        : "Não foi possível abrir a autorização do Google Drive.")),
+    });
+    client.requestAccessToken({ prompt: "consent" });
+  });
+}
 window.googleTokenForPortfolio = googleToken;
 async function findDriveFile(token){const query=encodeURIComponent("name = 'financas-pwa.json' and trashed = false");const response=await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&spaces=drive&orderBy=modifiedTime desc&pageSize=1&fields=files(id,name,modifiedTime)`,{headers:{Authorization:`Bearer ${token}`}});if(!response.ok)throw new Error("Não foi possível procurar o ficheiro no Drive.");const result=await response.json();return result.files?.[0]||null;}
 async function connectDrive(token){try{toast("A carregar transferências do Google Drive…");token ||= await googleToken();const file=await findDriveFile(token);if(!file){toast("Não encontrei financas-pwa.json. Sincronize as transferências para o criar.");return;}tr().drive.fileId=file.id;localStorage.setItem(STORAGE_KEY,JSON.stringify(data));await loadDrive(token);}catch(error){toast(error.message||"Não foi possível ligar ao Drive.");}}
