@@ -4,6 +4,7 @@ orca_v5.xlsx
 financas-pwa*.json
 patrimonio-pwa*.json
 poupancas-pwa*.json
+patrimonio_filha-pwa*.json
 bens.json
 *.backup.json
 *.local.json

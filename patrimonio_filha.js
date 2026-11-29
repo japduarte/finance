@@ -1,10 +1,12 @@
 (() => {
-  const KEY = "poupancas-pwa-data-v1";
-  const BACKUP = "poupancas-pwa";
+  const BACKUP = "patrimonio_filha-pwa";
   const FILE = BACKUP + ".json";
+  const KEY = BACKUP + "-data-v1";
+  const LEGACY_FILE = "poupancas-pwa.json";
+  const LEGACY_KEY = "poupancas-pwa-data-v1";
   const DRIVE = "https://www.googleapis.com/drive/v3/files";
   const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
-  const FILE_FIELDS = "id,version";
+  const FILE_FIELDS = "id,name,version";
   const empty = () => ({ kind: "savings", schemaVersion: 1, records: [] });
   let saved = { data: empty(), pending: false };
   let busy = false;
@@ -14,12 +16,13 @@
     const product = typeof input?.product === "string" ? input.product.trim() : "";
     const date = input?.date;
     const amountCents = input?.amountCents;
-    if (!institution || !product || institution.length > 120 || product.length > 120 ||
+    const note = typeof input?.note === "string" ? input.note.trim() : "";
+    if (!institution || !product || institution.length > 120 || product.length > 120 || note.length > 240 ||
         !isIsoDate(date) ||
         !Number.isSafeInteger(amountCents) || amountCents < 0) {
       throw new Error("Verifique a instituição, o produto, a data e o valor.");
     }
-    return { institution, product, date, amountCents };
+    return { institution, product, date, amountCents, ...(note ? { note } : {}) };
   }
 
   function normalize(input) {
@@ -29,7 +32,8 @@
     return { ...empty(), records: input.records.map(record) };
   }
 
-  let storedSource = localStorage.getItem(KEY);
+  const readStorage = () => localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY);
+  let storedSource = readStorage();
   try {
     const stored = JSON.parse(storedSource);
     if (stored) saved = { ...stored, data: normalize(stored.data) };
@@ -38,7 +42,7 @@
   }
 
   function ensureCurrentCopy() {
-    if (localStorage.getItem(KEY) !== storedSource) {
+    if (readStorage() !== storedSource) {
       throw new Error("A cópia local mudou noutro separador. Recarregue a página e tente novamente.");
     }
   }
@@ -47,6 +51,7 @@
     ensureCurrentCopy();
     const contents = JSON.stringify(next);
     localStorage.setItem(KEY, contents);
+    localStorage.removeItem(LEGACY_KEY);
     storedSource = contents;
     saved = next;
   }
@@ -84,61 +89,49 @@
     </section>
     <div class="section-title"><h2>Saldos</h2></div>
     ${rows.length ? rows.map((entry) => `<div class="list-row patrimony-row">
-      <div><strong>${escapeHtml(entry.institution)} · ${escapeHtml(entry.product)}</strong><span>${entry.date}</span></div>
+      <div><strong>${escapeHtml(entry.institution)} · ${escapeHtml(entry.product)}</strong><span>${entry.date}</span>
+        ${entry.note ? `<span>${escapeHtml(entry.note)}</span>` : ""}
+      </div>
       <strong>${money(entry.amountCents)}</strong>
     </div>`).join("") : '<div class="empty-card">Sem registos neste mês.</div>'}
     ${nav()}`;
   }
 
+  function matchesProduct(a, b) {
+    return a.institution.localeCompare(b.institution, "pt-PT", { sensitivity: "accent" }) === 0 &&
+      a.product.localeCompare(b.product, "pt-PT", { sensitivity: "accent" }) === 0;
+  }
+
   function newRecord() {
     if (busy) return;
-    const today = localDate();
-    const dialog = document.createElement("dialog");
-    dialog.innerHTML = `<form class="modal" method="dialog">
-      <div class="modal-head"><h2>Novo saldo</h2></div>
-      <div class="form-grid">
-        <label class="full">Instituição<input name="institution" required maxlength="120" autocomplete="off"></label>
-        <label class="full">Produto<input name="product" required maxlength="120" autocomplete="off"></label>
-        <label>Valor (€)<input name="value" type="number" min="0" step="0.01" required></label>
-        <label>Data<input name="date" type="date" value="${today.startsWith(selectedMonth) ? today : selectedMonth + "-01"}" required></label>
-      </div>
-      <div class="modal-actions">
-        <button class="button secondary" value="cancel" formnovalidate>Cancelar</button>
-        <button class="button patrimony-button" value="save">Guardar</button>
-      </div>
-    </form>`;
-    dialog.addEventListener("close", () => dialog.remove());
-    dialog.querySelector("form").addEventListener("submit", (event) => {
-      if (event.submitter?.value === "cancel") return;
-      event.preventDefault();
-      const fields = new FormData(event.currentTarget);
-      try {
-        const entry = record({
-          institution: fields.get("institution"),
-          product: fields.get("product"),
-          date: fields.get("date"),
-          amountCents: Math.round(Number(fields.get("value")) * 100),
-        });
+    window.openPatrimonyRecordForm({
+      selectedMonth,
+      products: saved.data.records,
+      history: saved.data.records,
+      matchesProduct,
+      formatBalance: (entry) => money(entry.amountCents),
+      labelMonth: monthLabel,
+      fieldLimit: 120,
+      onSave({ institution, product, date, value, note }) {
+        const entry = record({ institution, product, date, amountCents: Math.round(value * 100), note });
         const month = entry.date.slice(0, 7);
-        const existing = saved.data.records.findIndex((item) => item.date.startsWith(month) &&
-          item.institution.localeCompare(entry.institution, "pt-PT", { sensitivity: "accent" }) === 0 &&
-          item.product.localeCompare(entry.product, "pt-PT", { sensitivity: "accent" }) === 0);
-        if (existing >= 0 && !confirm("Já existe um saldo para este produto neste mês. Pretende substituí-lo?")) return;
         const records = [...saved.data.records];
-        if (existing >= 0) records[existing] = entry;
-        else records.push(entry);
+        const index = records.findIndex((item) => item.date.startsWith(month) && matchesProduct(item, entry));
+        if (index >= 0) {
+          if (!confirm(`Já existe um registo de ${institution} · ${product} neste mês. Pretende substituí-lo?`)) return false;
+          if (!entry.note && records[index].note) entry.note = records[index].note;
+          records[index] = entry;
+        } else {
+          records.push(entry);
+        }
         persist({ ...saved, data: { ...empty(), records }, pending: true });
         selectedMonth = month;
-        dialog.close();
         render();
-        toast("Saldo guardado neste dispositivo.");
-      } catch (error) {
-        toast(error.message);
-      }
+        toast(index >= 0 ? "Registo substituído." : "Registo guardado.");
+      },
     });
-    document.body.append(dialog);
-    dialog.showModal();
   }
+
 
   async function driveJson(url, token, options = {}) {
     const response = await fetch(url, {
@@ -149,9 +142,9 @@
     return response.json();
   }
 
-  async function findFile(token) {
+  async function findFile(token, name) {
     const query = new URLSearchParams({
-      q: "name = '" + FILE + "' and trashed = false and 'me' in owners",
+      q: "name = '" + name + "' and trashed = false and 'me' in owners",
       spaces: "drive",
       pageSize: "2",
       fields: "nextPageToken,files(" + FILE_FIELDS + ")",
@@ -176,7 +169,7 @@
     return data;
   }
 
-  function createFile(token) {
+  function saveNamedFile(token, fileId) {
     const boundary = "savings-" + crypto.randomUUID();
     const metadata = JSON.stringify({ name: FILE, mimeType: "application/json" });
     const body = new Blob([
@@ -184,8 +177,10 @@
       "--" + boundary + "\r\nContent-Type: application/json\r\n\r\n",
       JSON.stringify(saved.data), "\r\n--" + boundary + "--\r\n",
     ]);
-    return driveJson(UPLOAD + "?uploadType=multipart&fields=" + FILE_FIELDS, token, {
-      method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + boundary }, body,
+    const path = fileId ? UPLOAD + "/" + encodeURIComponent(fileId) : UPLOAD;
+    return driveJson(path + "?uploadType=multipart&fields=" + FILE_FIELDS, token, {
+      method: fileId ? "PATCH" : "POST",
+      headers: { "Content-Type": "multipart/related; boundary=" + boundary }, body,
     });
   }
 
@@ -195,7 +190,7 @@
     render();
     try {
       const token = access || await googleToken();
-      const file = await findFile(token);
+      const file = await findFile(token, FILE) || await findFile(token, LEGACY_FILE);
       ensureCurrentCopy();
       return await action(file, token);
     } catch (error) {
@@ -221,39 +216,44 @@
     }, access);
   }
 
+  async function syncExistingFile(file, token) {
+    if (file.id !== saved.drive?.id || file.version !== saved.drive?.version) {
+      const remote = await readFile(file, token);
+      if (JSON.stringify(remote) !== JSON.stringify(saved.data)) {
+        throw new Error("Existe outra versão no Drive. Use Dados → Ligar ao Drive antes de sincronizar.");
+      }
+      if (file.name === FILE) return file;
+    }
+
+    const latest = await driveJson(DRIVE + "/" + encodeURIComponent(file.id) +
+      "?fields=" + FILE_FIELDS, token);
+    if (latest.version !== file.version) {
+      throw new Error("A cópia do Drive mudou. Use Dados → Ligar ao Drive antes de sincronizar.");
+    }
+    ensureCurrentCopy();
+    if (file.name === LEGACY_FILE) return saveNamedFile(token, file.id);
+    return driveJson(UPLOAD + "/" + encodeURIComponent(file.id) +
+      "?uploadType=media&fields=" + FILE_FIELDS, token, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(saved.data),
+      });
+  }
+
   function sync() {
-    if (!saved.pending) {
+    const renameLegacy = saved.drive && saved.drive.name !== FILE;
+    if (!saved.pending && !renameLegacy) {
       toast("Sem alterações locais. Use Dados → Ligar ao Drive para carregar a cópia existente.");
       return;
     }
     return withDrive(async (file, token) => {
-      if (!file) {
-        if (saved.drive) throw new Error("A cópia anterior não foi encontrada nesta conta do Google Drive.");
-        keepDriveCopy(saved.data, await createFile(token));
-      } else if (file.id !== saved.drive?.id || file.version !== saved.drive?.version) {
-        const remote = await readFile(file, token);
-        if (JSON.stringify(remote) !== JSON.stringify(saved.data)) {
-          throw new Error("Existe outra versão no Drive. Use Dados → Ligar ao Drive antes de sincronizar.");
-        }
-        keepDriveCopy(remote, file);
-      } else {
-        const latest = await driveJson(DRIVE + "/" + encodeURIComponent(file.id) +
-          "?fields=" + FILE_FIELDS, token);
-        if (latest.version !== file.version) {
-          throw new Error("A cópia do Drive mudou. Use Dados → Ligar ao Drive antes de sincronizar.");
-        }
-        ensureCurrentCopy();
-        const updated = await driveJson(UPLOAD + "/" + encodeURIComponent(file.id) +
-          "?uploadType=media&fields=" + FILE_FIELDS, token, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(saved.data),
-        });
-        keepDriveCopy(saved.data, updated);
-      }
+      if (!file && saved.drive) throw new Error("A cópia anterior não foi encontrada nesta conta do Google Drive.");
+      const metadata = file ? await syncExistingFile(file, token) : await saveNamedFile(token);
+      keepDriveCopy(saved.data, metadata);
       toast("Património Filha sincronizado.");
     });
   }
+
 
   function importBackup(input) {
     if (busy) throw new Error("Aguarde pelo fim da sincronização.");
@@ -267,7 +267,7 @@
 
   window.savingsPage = page;
   window.connectSavings = load;
-  window.hasLocalSavings = () => localStorage.getItem(KEY) !== null;
+  window.hasLocalSavings = () => readStorage() !== null;
   window.bindSavings = () => {
     document.querySelector("[data-s-new]")?.addEventListener("click", newRecord);
     document.querySelector("[data-s-sync]")?.addEventListener("click", sync);

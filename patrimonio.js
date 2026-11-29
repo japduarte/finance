@@ -71,8 +71,120 @@
   }
 
   window.bindPatrimonyBackups = () => bindBackupControls("patrimony", exportBackup, importBackup);
-  function newRecord(){const selected=current(),date=`${selected}-${String(new Date(Number(selected.slice(0,4)),Number(selected.slice(5,7)),0).getDate()).padStart(2,"0")}`, institutions=[...new Set(p().catalog.products.map(x=>x.institution))].sort().map(x=>`<option value="${escapeHtml(x)}"></option>`).join(""),products=[...new Set(p().catalog.products.map(x=>x.product))].sort().map(x=>`<option value="${escapeHtml(x)}"></option>`).join(""),referenceMonth=[...new Set(p().registos.map(r=>month(r.data)).filter(m=>m<selected))].sort().pop(),referencePairs=referenceMonth?p().registos.filter(r=>month(r.data)===referenceMonth):[],missing=referencePairs.filter((r,i,list)=>list.findIndex(x=>x.instituicao===r.instituicao&&x.produto===r.produto)===i&&!p().registos.some(r=>month(r.data)===selected&&r.instituicao===referencePairs[i].instituicao&&r.produto===referencePairs[i].produto)),missingHelp=missing.length?`<p class="help patrimony-missing"><strong>Ainda sem registo em ${label(selected)} (face a ${label(referenceMonth)}):</strong><br>${missing.map(x=>`${escapeHtml(x.instituicao)} · ${escapeHtml(x.produto)}`).join("<br>")}</p>`:"";const dlg=document.createElement("dialog");dlg.innerHTML=`<form class="modal" method="dialog" id="p-form" autocomplete="off"><div class="modal-head"><h2>Novo registo</h2><button class="icon-button patrimony-close" value="cancel" formnovalidate>×</button></div>${missingHelp}<p class="help patrimony-prior" id="p-prior">Escolha instituição e produto para ver o último saldo.</p><div class="form-grid"><label>Instituição<input required name="institution" list="p-institutions" autocomplete="off"></label><label>Produto<input required name="product" list="p-products" autocomplete="off"></label><label>Valor (€)<input required min="0" step="0.01" type="number" name="value"></label><label>Data<input required type="date" name="date" value="${date}"></label><label class="full">Observação<input name="note" maxlength="240" autocomplete="off"></label></div><datalist id="p-institutions">${institutions}</datalist><datalist id="p-products">${products}</datalist><div class="modal-actions"><button class="button secondary" value="cancel" formnovalidate>Cancelar</button><button class="button patrimony-button" value="default">Guardar</button></div></form>`;document.body.append(dlg);dlg.showModal();dlg.addEventListener("close",()=>dlg.remove());const form=dlg.querySelector("#p-form"),updatePrior=()=>{const institution=form.elements.institution.value.trim(),product=form.elements.product.value.trim(),entry=p().registos.filter(r=>r.instituicao===institution&&r.produto===product&&r.data<form.elements.date.value).sort((a,b)=>b.data.localeCompare(a.data))[0];dlg.querySelector("#p-prior").textContent=entry?`Último saldo (${entry.data}): ${euro.format(entry.valor)}`:"Sem saldo anterior para este par.";};[form.elements.institution,form.elements.product,form.elements.date].forEach(input=>input.addEventListener("input",updatePrior));form.addEventListener("submit",(event)=>{if(event.submitter?.value==="cancel")return;const f=new FormData(form),institution=f.get("institution").trim(),product=f.get("product").trim(),date=f.get("date"),id=key(institution,product),record={data:date,instituicao:institution,produto:product,valor:Number(f.get("value"))},index=p().registos.findIndex(r=>month(r.data)===month(date)&&r.instituicao===institution&&r.produto===product);if(index>-1&&!confirm(`Já existe um registo de ${institution} · ${product} neste mês. Pretende substituí-lo?`)){event.preventDefault();return;}if(index>-1)p().registos[index]=record;else p().registos.push(record);if(!p().catalog.products.some(x=>x.id===id))p().catalog.products.push({id,institution,product});if(f.get("note").trim())(p().catalog.notesByProduct[id]||={})[month(date)]=f.get("note").trim();save();selectedMonth=month(date);render();toast(index>-1?"Registo substituído.":"Registo guardado.");});}
-  function monthEnd(){const m=current();return `${m}-${String(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate()).padStart(2,"0")}`;}
+  function monthEnd(selected = current()) {
+    const lastDay = new Date(selected + "-01T12:00:00");
+    lastDay.setMonth(lastDay.getMonth() + 1, 0);
+    return selected + "-" + String(lastDay.getDate()).padStart(2, "0");
+  }
+
+  let recordFormSequence = 0;
+
+  function openRecordForm({ selectedMonth, products, history, matchesProduct, formatBalance, labelMonth, fieldLimit, onSave }) {
+    const listNumber = ++recordFormSequence;
+    const options = (values) => [...new Set(values)].sort()
+      .map((value) => `<option value="${escapeHtml(value)}"></option>`).join("");
+    const referenceMonth = history.reduce((latest, entry) => {
+      const entryMonth = month(entry.date);
+      return entryMonth < selectedMonth && entryMonth > latest ? entryMonth : latest;
+    }, "");
+    const existing = history.filter((entry) => month(entry.date) === selectedMonth);
+    const missing = [];
+    for (const entry of history) {
+      if (month(entry.date) !== referenceMonth) continue;
+      if (!existing.some((item) => matchesProduct(item, entry)) &&
+          !missing.some((item) => matchesProduct(item, entry))) missing.push(entry);
+    }
+    const missingHelp = missing.length ? `<p class="help patrimony-missing">
+      <strong>Ainda sem registo em ${labelMonth(selectedMonth)} (face a ${labelMonth(referenceMonth)})</strong><br>
+      ${missing.map((entry) => `${escapeHtml(entry.institution)} · ${escapeHtml(entry.product)}`).join("<br>")}
+    </p>` : "";
+    const maxLength = fieldLimit ? ` maxlength="${fieldLimit}"` : "";
+    const dlg = document.createElement("dialog");
+    dlg.innerHTML = `<form class="modal" method="dialog" autocomplete="off">
+      <div class="modal-head">
+        <h2>Novo registo</h2>
+        <button class="icon-button patrimony-close" value="cancel" aria-label="Fechar" formnovalidate>×</button>
+      </div>
+      ${missingHelp}
+      <p class="help patrimony-prior">Escolha instituição e produto para ver o último saldo.</p>
+      <div class="form-grid">
+        <label>Instituição<input required name="institution" list="p-institutions-${listNumber}"${maxLength} autocomplete="off"></label>
+        <label>Produto<input required name="product" list="p-products-${listNumber}"${maxLength} autocomplete="off"></label>
+        <label>Valor (€)<input required min="0" step="0.01" type="number" name="value"></label>
+        <label>Data<input required type="date" name="date" value="${monthEnd(selectedMonth)}"></label>
+        <label class="full">Observação<input name="note" maxlength="240" autocomplete="off"></label>
+      </div>
+      <datalist id="p-institutions-${listNumber}">${options(products.map((entry) => entry.institution))}</datalist>
+      <datalist id="p-products-${listNumber}">${options(products.map((entry) => entry.product))}</datalist>
+      <div class="modal-actions">
+        <button class="button secondary" value="cancel" formnovalidate>Cancelar</button>
+        <button class="button patrimony-button" value="default">Guardar</button>
+      </div>
+    </form>`;
+    const form = dlg.querySelector("form");
+    const { institution, product, date } = form.elements;
+    function updatePrior() {
+      const selection = { institution: institution.value.trim(), product: product.value.trim() };
+      const entry = history.reduce((latest, item) =>
+        item.date < date.value && matchesProduct(item, selection) && (!latest || item.date > latest.date)
+          ? item : latest, null);
+      dlg.querySelector(".patrimony-prior").textContent = entry
+        ? `Último saldo (${entry.date}): ${formatBalance(entry)}`
+        : "Sem saldo anterior para este par.";
+    }
+    [institution, product, date].forEach((input) => input.addEventListener("input", updatePrior));
+    form.addEventListener("submit", (event) => {
+      if (event.submitter?.value === "cancel") return;
+      event.preventDefault();
+      try {
+        const fields = new FormData(form);
+        const result = onSave({
+          institution: fields.get("institution").trim(),
+          product: fields.get("product").trim(),
+          date: fields.get("date"),
+          value: Number(fields.get("value")),
+          note: fields.get("note").trim(),
+        });
+        if (result !== false) dlg.close();
+      } catch (error) {
+        toast(error.message);
+      }
+    });
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  function newRecord() {
+    openRecordForm({
+      selectedMonth: current(),
+      products: p().catalog.products,
+      history: p().registos.map((entry) => ({
+        institution: entry.instituicao, product: entry.produto, date: entry.data, value: entry.valor,
+      })),
+      matchesProduct: (a, b) => a.institution === b.institution && a.product === b.product,
+      formatBalance: (entry) => euro.format(entry.value),
+      labelMonth: label,
+      onSave({ institution, product, date, value, note }) {
+        const id = key(institution, product);
+        const record = { data: date, instituicao: institution, produto: product, valor: value };
+        const index = p().registos.findIndex((entry) => month(entry.data) === month(date) &&
+          entry.instituicao === institution && entry.produto === product);
+        if (index >= 0 && !confirm(`Já existe um registo de ${institution} · ${product} neste mês. Pretende substituí-lo?`)) return false;
+        if (index >= 0) p().registos[index] = record;
+        else p().registos.push(record);
+        if (!p().catalog.products.some((entry) => entry.id === id)) {
+          p().catalog.products.push({ id, institution, product });
+        }
+        if (note) (p().catalog.notesByProduct[id] ||= {})[month(date)] = note;
+        save();
+        selectedMonth = month(date);
+        render();
+        toast(index >= 0 ? "Registo substituído." : "Registo guardado.");
+      },
+    });
+  }
+
   function dialog(title,fields,onSave){const dlg=document.createElement("dialog");dlg.innerHTML=`<form class="modal" method="dialog" id="portfolio-form"><div class="modal-head"><h2>${title}</h2><button class="icon-button patrimony-close" value="cancel" formnovalidate>×</button></div><div class="form-grid">${fields}</div><div class="modal-actions"><button class="button secondary" value="cancel" formnovalidate>Cancelar</button><button class="button patrimony-button" value="default">Guardar</button></div></form>`;document.body.append(dlg);dlg.showModal();dlg.addEventListener("close",()=>dlg.remove());dlg.querySelector("#portfolio-form").addEventListener("submit",e=>{if(e.submitter?.value!=="cancel")onSave(new FormData(e.currentTarget));});}
   function newDebt(){dialog("Nova dívida",`<label>Tipo<select name="type"><option value="casa">Casa</option><option value="carro">Carro</option><option value="outra">Outra</option></select></label><label>Valor em dívida (€)<input required min="0" step="0.01" type="number" name="value"></label><label class="full">Data<input required type="date" name="date" value="${monthEnd()}"></label>`,f=>{const date=f.get("date"),type=f.get("type"),record={data:date,tipo:type,valor:Number(f.get("value"))},index=p().dividas.findIndex(d=>month(d.data)===month(date)&&(d.tipo||"divida")===type);if(index>-1&&!confirm(`Já existe uma dívida de ${type} neste mês. Pretende substituí-la?`))return;if(index>-1)p().dividas[index]=record;else p().dividas.push(record);save();selectedMonth=month(date);render();toast(index>-1?"Dívida substituída.":"Dívida guardada.");});}
   function newNote(){const options=p().catalog.products.map(x=>`<option value="${escapeHtml(x.id)}">${escapeHtml(x.institution)} · ${escapeHtml(x.product)}</option>`).join("");dialog("Nova nota",`<label class="full">Produto<select required name="product">${options}</select></label><label>Data<input required type="date" name="date" value="${monthEnd()}"></label><label class="full">Observação<textarea required name="note" maxlength="240"></textarea></label>`,f=>{(p().catalog.notesByProduct[f.get("product")]||={})[month(f.get("date"))]=f.get("note").trim();save();render();toast("Nota guardada.");});}
@@ -97,6 +209,7 @@
   }
   async function sync(){if(!portfolio){toast("Importe primeiro o histórico.");return;}try{const access=await token();let id=p().drive.fileId;if(!id){const found=await find(access);if(found){toast("Já existe uma cópia no Drive. Use Dados → Ligar para a carregar.");return;}const created=await fetch("https://www.googleapis.com/drive/v3/files",{method:"POST",headers:{Authorization:`Bearer ${access}`,"Content-Type":"application/json"},body:JSON.stringify({name:FILE,mimeType:"application/json"})});if(!created.ok)throw Error("O Drive recusou a criação do ficheiro.");id=(await created.json()).id;p().drive.fileId=id;}const body=JSON.stringify(p(),null,2),headers={Authorization:`Bearer ${access}`,"Content-Type":"application/json"};const r=await fetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`,{method:"PATCH",headers,body});if(!r.ok)throw Error("O Drive recusou a gravação.");p().drive.lastSyncedAt=new Date().toISOString();save();render();toast(`Última sincro: ${new Date(p().drive.lastSyncedAt).toLocaleString("pt-PT")}`);}catch(e){toast(e.message||"Não foi possível sincronizar.");}}
   function addSummaryVariations(){const m=current(),previous=[...new Set(p().registos.map(r=>month(r.data)).concat(p().dividas.map(d=>month(d.data))).filter(x=>x<m))].sort().pop();if(!previous)return;const assets=p().registos.filter(r=>month(r.data)===m).reduce((sum,r)=>sum+Number(r.valor),0),debts=p().dividas.filter(d=>month(d.data)===m).reduce((sum,d)=>sum+Number(d.valor),0),priorAssets=p().registos.filter(r=>month(r.data)===previous).reduce((sum,r)=>sum+Number(r.valor),0),priorDebts=p().dividas.filter(d=>month(d.data)===previous).reduce((sum,d)=>sum+Number(d.valor),0),values=document.querySelectorAll(".patrimony-summary .summary-value");[metricVariation(assets-debts,priorAssets-priorDebts),metricVariation(assets,priorAssets),metricVariation(debts,priorDebts)].forEach((text,i)=>values[i]?.insertAdjacentHTML("afterend",`<small class="summary-variation">${text}</small>`));const debtCards=[...document.querySelectorAll(".patrimony-row")].slice(p().registos.filter(r=>month(r.data)===m).length);p().dividas.filter(d=>month(d.data)===m).forEach((d,i)=>debtCards[i]?.querySelector("span")?.insertAdjacentHTML("beforeend",` · ${debtVariation(d)}`));}
+  window.openPatrimonyRecordForm = openRecordForm;
   window.hasLocalPatrimony = () => localStorage.getItem(KEY) !== null;
   window.patrimonyPage=page;window.connectPatrimony=connect;window.bindPatrimony=()=>{addSummaryVariations();const rows=p().registos.filter(r=>month(r.data)===current()).sort((a,b)=>a.instituicao.localeCompare(b.instituicao,"pt-PT",{sensitivity:"base"})||a.produto.localeCompare(b.produto,"pt-PT",{sensitivity:"base"}));document.querySelectorAll(".patrimony-row").forEach((element,index)=>{const record=rows[index];if(!record)return;element.classList.add("patrimony-row-action");element.tabIndex=0;element.setAttribute("role","button");element.setAttribute("aria-label",`Ver evolução de ${escapeHtml(record.instituicao)} · ${escapeHtml(record.produto)}`);const open=()=>productHistory(record);element.addEventListener("click",open);element.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();open();}});});window.bindPatrimonyBackups();document.querySelector("[data-p-new]")?.addEventListener("click",newRecord);document.querySelector("[data-p-note]")?.addEventListener("click",newNote);document.querySelector("[data-p-debt]")?.addEventListener("click",newDebt);document.querySelectorAll("[data-p-month]").forEach(b=>b.onclick=()=>chooseMonth(Number(b.dataset.pMonth)));document.querySelector("[data-p-sync]")?.addEventListener("click",sync);};
   function showOpenProductNote(row){const cards=[...document.querySelectorAll(".patrimony-row-action")],index=cards.indexOf(row),records=p().registos.filter(r=>month(r.data)===current()).sort((a,b)=>a.instituicao.localeCompare(b.instituicao,"pt-PT",{sensitivity:"base"})||a.produto.localeCompare(b.produto,"pt-PT",{sensitivity:"base"})),note=noteFor(records[index]);if(!note)return;queueMicrotask(()=>{const modal=document.querySelector("dialog.history-dialog .history-modal");if(!modal||modal.querySelector(".product-note"))return;const section=document.createElement("aside");section.className="product-note";section.innerHTML=`<strong>Nota de ${label(current())}</strong><p>${escapeHtml(note)}</p>`;modal.querySelector(".chart-legend").before(section);});}
