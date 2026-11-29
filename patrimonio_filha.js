@@ -64,11 +64,22 @@
 
   let selectedMonth = latestMonth();
 
-  function page() {
-    const rows = saved.data.records
+  function monthlyRows() {
+    return saved.data.records
       .filter((entry) => entry.date.startsWith(selectedMonth))
       .sort((a, b) => a.institution.localeCompare(b.institution, "pt-PT") ||
         a.product.localeCompare(b.product, "pt-PT"));
+  }
+
+  function variation(entry) {
+    const prior = saved.data.records.reduce((latest, item) =>
+      item.date < entry.date && matchesProduct(item, entry) && (!latest || item.date > latest.date)
+        ? item : latest, null);
+    return window.patrimonyVariation(entry.amountCents / 100, prior ? prior.amountCents / 100 : null);
+  }
+
+  function page() {
+    const rows = monthlyRows();
     const total = rows.reduce((sum, entry) => sum + entry.amountCents, 0);
     const disabled = busy ? " disabled" : "";
     return `<header class="page-header patrimony-head">
@@ -88,8 +99,8 @@
       <small>Total registado no mês</small><div class="summary-value">${money(total)}</div>
     </section>
     <div class="section-title"><h2>Saldos</h2></div>
-    ${rows.length ? rows.map((entry) => `<div class="list-row patrimony-row">
-      <div><strong>${escapeHtml(entry.institution)} · ${escapeHtml(entry.product)}</strong><span>${entry.date}</span>
+    ${rows.length ? rows.map((entry) => `<div class="list-row patrimony-row" data-s-history>
+      <div><strong>${escapeHtml(entry.institution)} · ${escapeHtml(entry.product)}</strong><span>${entry.date} · ${variation(entry)}</span>
         ${entry.note ? `<span>${escapeHtml(entry.note)}</span>` : ""}
       </div>
       <strong>${money(entry.amountCents)}</strong>
@@ -269,6 +280,15 @@
   window.connectSavings = load;
   window.hasLocalSavings = () => readStorage() !== null;
   window.bindSavings = () => {
+    const rows = monthlyRows();
+    document.querySelectorAll("[data-s-history]").forEach((card, index) => {
+      const entry = rows[index];
+      window.bindProductCard(card, entry.institution, entry.product, () => {
+        const history = saved.data.records.filter(item => matchesProduct(item, entry))
+          .map(item => ({ data: item.date, valor: item.amountCents / 100 }));
+        window.openProductHistory(entry.institution, entry.product, selectedMonth, history, entry.note);
+      });
+    });
     document.querySelector("[data-s-new]")?.addEventListener("click", newRecord);
     document.querySelector("[data-s-sync]")?.addEventListener("click", sync);
     document.querySelectorAll("[data-s-month]").forEach((button) => {
